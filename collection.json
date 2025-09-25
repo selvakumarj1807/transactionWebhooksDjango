@@ -1,0 +1,143 @@
+{
+    "info": {
+        "name": "Webhook Service - Assessment",
+        "_postman_id": "webhook-assessment-collection",
+        "description": "Collection for testing webhook endpoints for the Django assessment",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "item": [
+        {
+            "name": "Health Check",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
+                            "var j = pm.response.json();",
+                            "pm.test(\"Service reports HEALTHY\", function () { pm.expect(j.status).to.eql('HEALTHY'); });",
+                            "pm.environment.set('last_health_time', j.current_time || '');"
+                        ],
+                        "type": "text/javascript"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Create Webhook Transaction",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n  \"transaction_id\": \"{{txn_id}}\",\n  \"source_account\": \"acc_user_789\",\n  \"destination_account\": \"acc_merchant_456\",\n  \"amount\": 1500,\n  \"currency\": \"INR\"\n}",
+                    "options": {
+                        "raw": {
+                            "language": "json"
+                        }
+                    }
+                },
+                "url": "{{base_url}}/v1/webhooks/transactions"
+            },
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [
+                            "// generate a unique transaction id and save to environment",
+                            "var id = 'txn_' + Date.now() + '_' + Math.random().toString(36).substring(2,10);",
+                            "pm.environment.set('txn_id', id);",
+                            "pm.environment.set('poll_attempt', 0);"
+                        ],
+                        "type": "text/javascript"
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('Status is 202 Accepted', function () { pm.response.to.have.status(202); });",
+                            "pm.environment.set('last_txn_id', pm.environment.get('txn_id'));"
+                        ],
+                        "type": "text/javascript"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Get Transaction Status",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/v1/transactions/{{txn_id}}"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "if (pm.response.code === 404) {",
+                            "  pm.test('Not found returned', function () { pm.expect(pm.response.code).to.eql(404); });",
+                            "} else {",
+                            "  pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                            "  var j = pm.response.json();",
+                            "  pm.test('transaction_id matches', function () { pm.expect(j.transaction_id).to.eql(pm.environment.get('txn_id')); });",
+                            "  pm.environment.set('tx_status', j.status || '');",
+                            "  if (j.processed_at) pm.environment.set('processed_at', j.processed_at);",
+                            "}"
+                        ],
+                        "type": "text/javascript"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Poll Transaction Status",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/v1/transactions/{{txn_id}}"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('Request returned', function () { pm.response.to.be.ok; });",
+                            "var json = {};",
+                            "try { json = pm.response.json(); } catch(e) { json = {}; }",
+                            "var status = json.status || '';",
+                            "if(status === 'PROCESSING') {",
+                            "  var attempt = parseInt(pm.environment.get('poll_attempt') || '0');",
+                            "  attempt += 1;",
+                            "  pm.environment.set('poll_attempt', attempt);",
+                            "  // Loop back to this request until processed or exceeded attempts",
+                            "  if(attempt < 12) {",
+                            "    postman.setNextRequest('Poll Transaction Status');",
+                            "  } else {",
+                            "    postman.setNextRequest(null);",
+                            "    console.log('Max poll attempts reached.');",
+                            "  }",
+                            "} else {",
+                            "  pm.environment.set('tx_status', status);",
+                            "  pm.environment.unset('poll_attempt');",
+                            "  postman.setNextRequest(null);",
+                            "}"
+                        ],
+                        "type": "text/javascript"
+                    }
+                }
+            ]
+        }
+    ]
+}
